@@ -61,13 +61,19 @@ def main():
             print(f"  {len(df):,} rows")
             if args.tsv:
                 # Soufflé reads tab-separated, no header; bools as 0/1 and
-                # missing coordinates as -1.0 (matched by `X >= 0` guards)
+                # missing coordinates as -1.0 (matched by `X >= 0` guards).
+                # Soufflé cannot parse an empty `number` field, so a missing
+                # recovery_failure becomes 0 -- the same reading as the
+                # `coalesce(recovery_failure, false)` in run_duckdb.py.
                 tsv = df.copy()
                 for col in tsv.columns:
                     if tsv[col].dtype == bool:
                         tsv[col] = tsv[col].astype(int)
                 if "x" in tsv.columns:
                     tsv["x"] = tsv["x"].fillna(-1.0)
+                if "recovery_failure" in tsv.columns:
+                    tsv["recovery_failure"] = (
+                        tsv["recovery_failure"].fillna(0).astype(int))
                 tsv.to_csv(OUT_DIR / f"{name}.facts", sep="\t", header=False,
                            index=False, na_rep="")
     driver.close()

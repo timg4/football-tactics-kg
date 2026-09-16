@@ -105,22 +105,66 @@ PATTERN_METRIC = {"Pressing (P1)": "pressing",
 
 N_CLUSTERS = 4
 
-# The pressing map shows each team's DEVIATION from the league-average press
-# distribution: raw press locations look near-identical for every side (the
-# geography of football dominates), so we subtract the average team's grid and
-# share one symmetric colour scale across all 20 teams — purple where a team
-# presses more than the league, green where it presses less.
+# The pressing map shows each team's press RATE deviation from the league.
+# Raw press counts mislead twice: press locations look near-identical for every
+# side (the geography of football dominates), and a pinned-back team racks up
+# deep pressure events simply because the opponent is there more often — a
+# territory effect, not a style choice. So each cell holds presses per opponent
+# on-ball action in that cell ("how often do they press when the ball is
+# here?"), minus the average team's rate, on one symmetric colour scale for all
+# 20 teams — purple = presses more than a typical side would in the same
+# situation, green = less.
 # NB: EXHIBITED_BY and MATCHES both start at pi, so they must be *separate*
 # MATCH clauses.
 ALL_PRESSES = ("MATCH (p:Pressure)-[:BY_TEAM]->(t:Team) "
                "RETURN t.name AS team, p.x AS x, p.y AS y")
-LEAGUE_P2_DURS = ("MATCH (pi:PatternInstance {pattern:'P2'}) "
-                  "RETURN pi.t_end - pi.t_start AS dur")
+
+# The rate denominator: opponent on-ball actions in each team's 38 matches,
+# flipped into the defending team's frame (x' = 120-x, y' = 80-y) and
+# pre-binned in Cypher to the PRESS_BINS grid (same maths as mplsoccer's
+# bin_statistic: cell = floor(coord / width), right edge clamped into the
+# last cell; the CASE clamps also catch the handful of events logged just
+# outside the pitch).
+BALL_ACTIONS = ["Pass", "Ball Receipt*", "Carry", "Dribble", "Miscontrol",
+                "Dispossessed", "Shot"]
 PRESS_BINS = (36, 24)
 PRESS_SIGMA = 2.0
-P3_ENTRIES = ("MATCH (pi:PatternInstance {{pattern:'P3'}}){team} "
-              "MATCH (pi)-[:MATCHES]->(e:Event)-[:IN_ZONE]->(:Zone {{third:'final'}}) "
-              "RETURN e.x AS x, e.y AS y")
+# Smoothed opponent actions a cell needs before its rate counts: below this
+# the cell is forced neutral. At 8 the colour scale was set by a corner cell
+# with ~9 actions (pure noise); at 20 it comes from well-trafficked cells and
+# only ~7% of cells (pitch-border slivers) are masked.
+MIN_OPP = 20.0
+OPP_ACTIONS_BINNED = """
+MATCH (t:Team)-[:HOME_IN|AWAY_IN]->(m:Match)
+MATCH (e:Event)-[:BY_TEAM]->(o:Team)
+WHERE e.match_id = m.match_id AND o.team_id <> t.team_id
+  AND e.x IS NOT NULL AND e.type IN $ballActions
+WITH t.name AS team,
+     toInteger(floor((120.0 - e.x) / (120.0 / {nx}))) AS bx0,
+     toInteger(floor((80.0 - e.y) / (80.0 / {ny}))) AS by0
+WITH team,
+     CASE WHEN bx0 < 0 THEN 0 WHEN bx0 > {mx} THEN {mx} ELSE bx0 END AS bx,
+     CASE WHEN by0 < 0 THEN 0 WHEN by0 > {my} THEN {my} ELSE by0 END AS by,
+     count(*) AS n
+RETURN team, bx, by, n
+""".format(nx=PRESS_BINS[0], ny=PRESS_BINS[1],
+           mx=PRESS_BINS[0] - 1, my=PRESS_BINS[1] - 1)
+LEAGUE_P2_DURS = ("MATCH (pi:PatternInstance {pattern:'P2'}) "
+                  "RETURN pi.t_end - pi.t_start AS dur")
+# Final-third entries: the first own event of each Regular-Play possession in
+# the final third, with the KG zone channel it entered through. The wide map
+# compares each channel's entry share against the league's.
+FT_ENTRIES = """
+MATCH (po:Possession {play_pattern:'Regular Play'})-[:POSSESSION_BY]->(t:Team)
+MATCH (e:Event)-[:PART_OF]->(po)
+WHERE (e)-[:BY_TEAM]->(t)
+MATCH (e)-[:IN_ZONE]->(z:Zone {third:'final'})
+WITH t, po, e, z ORDER BY e.idx
+WITH t, po, collect({x: e.x, y: e.y, channel: z.channel})[0] AS en
+RETURN t.name AS team, en.x AS x, en.y AS y, en.channel AS channel
+"""
+# y-bands of the ingest zone grid's channels (src/ingest/common.py: zone_id)
+CHANNEL_BANDS = {"left": (0, 18), "central": (18, 62), "right": (62, 80)}
 P2_RUNS = """
     MATCH (pi:PatternInstance {pattern:'P2'})-[:EXHIBITED_BY]->(:Team {name:$team})
     MATCH (pi)-[:MATCHES]->(e:Event)
@@ -291,42 +335,61 @@ def team_header(df, team, level="##"):
     c2.markdown(f"{level} {team}")
 
 
-def p3_entries(team=None):
-    clause = "-[:EXHIBITED_BY]->(:Team {name:$team})" if team else ""
-    q = P3_ENTRIES.format(team=clause)
-    return fetch(q, team=team) if team else fetch(q)
+@st.cache_data
+def entry_shares():
+    """League-wide final-third entries, per-team channel shares, the average
+    team's share per channel, and one shared symmetric scale for the deviation
+    shading (same idea as press_rates)."""
+    d = fetch(FT_ENTRIES)
+    if d.empty:
+        return None
+    shares = (d.groupby("team").channel
+                .value_counts(normalize=True)
+                .unstack(fill_value=0.0))
+    league = shares.mean()
+    vmax = float((shares - league).abs().max().max())
+    return d, shares, league, vmax
 
 
 @st.cache_data
-def press_grids():
-    """Per-team smoothed press-count grids over the full pitch, the league
-    average of those grids, and one shared symmetric colour scale, so every
-    team's deviation map (team grid − league grid) is comparable."""
+def press_rates():
+    """Per-team press-rate deviation grids: presses per opponent on-ball action
+    in each cell, minus the average team's rate there. Both the press and the
+    opportunity grid are smoothed before dividing; cells with too little ball
+    traffic (opp < MIN_OPP) are forced neutral instead of showing noisy rates.
+    One shared symmetric colour scale keeps all 20 maps comparable."""
     d = fetch(ALL_PRESSES)
-    if d.empty:
+    o = fetch(OPP_ACTIONS_BINNED, ballActions=BALL_ACTIONS)
+    if d.empty or o.empty:
         return None
     pitch = Pitch(pitch_type="statsbomb")
+    nx, ny = PRESS_BINS
     grids, template = {}, None
     for team, grp in d.groupby("team"):
         stat = pitch.bin_statistic(grp.x, grp.y, statistic="count",
                                    bins=PRESS_BINS)
-        grids[team] = gaussian_filter(stat["statistic"], PRESS_SIGMA)
+        press = gaussian_filter(stat["statistic"], PRESS_SIGMA)
+        raw = np.zeros((ny, nx))  # bin_statistic layout: [y row, x col]
+        ob = o[o.team == team]
+        raw[ob.by, ob.bx] = ob.n
+        opp = gaussian_filter(raw, PRESS_SIGMA)
+        grids[team] = (press, opp)
         template = stat
-    league = np.mean(list(grids.values()), axis=0)
-    vmax = max(float(np.abs(g - league).max()) for g in grids.values())
-    return d, grids, league, vmax, template
+    rates = {t: p / np.maximum(g, MIN_OPP) for t, (p, g) in grids.items()}
+    league = np.mean(list(rates.values()), axis=0)
+    devs = {}
+    for t, (p, g) in grids.items():
+        dv = rates[t] - league
+        dv[g < MIN_OPP] = 0.0
+        devs[t] = dv
+    vmax = max(float(np.abs(dv).max()) for dv in devs.values())
+    return d, devs, vmax, template
 
 
 @st.cache_data
 def league_p2_median():
     d = fetch(LEAGUE_P2_DURS)
     return float(d.dur.median()) if len(d) else None
-
-
-@st.cache_data
-def league_left_share():
-    d = p3_entries()
-    return float((d.y < 40).mean()) if len(d) else None
 
 
 def rank_of(df, dim, value):
@@ -378,20 +441,20 @@ def draw_pitch():
 
 
 def pressing_map(team):
-    """Where this team presses more (purple) or less (green) than the average
-    team: deviation from the league's press distribution over the full pitch,
-    plus the team's average pressing height vs the league's."""
-    data = press_grids()
+    """Where this team presses more (red) or less (blue) than the average
+    team would with the ball in the same spot: press-rate deviation from the
+    league, plus the team's average pressing height vs the league's."""
+    data = press_rates()
     pitch, fig, ax = draw_pitch()
     if data is None:
         return fig, "No pressing actions found."
-    allp, grids, league, vmax, template = data
-    if team not in grids:
+    allp, devs, vmax, template = data
+    if team not in devs:
         return fig, "No pressing actions found for this team."
     stat = dict(template)
-    stat["statistic"] = grids[team] - league
-    # diverging data (team minus league) needs a diverging map, but the hues must
-    # carry the meaning: red reads as "more/hotter", blue as "less/colder".
+    stat["statistic"] = devs[team]
+    # diverging data (the rate deviation) needs a diverging map, but the hues
+    # must carry the meaning: red reads as "more/hotter", blue as "less/colder".
     # RdBu is ColorBrewer's colour-blind-safe diverging pair with a neutral
     # near-white midpoint, so zero deviation disappears into the pitch.
     mesh = pitch.heatmap(stat, ax=ax, cmap="RdBu_r", vmin=-vmax, vmax=vmax,
@@ -425,11 +488,13 @@ def pressing_map(team):
     ax.set_title(f"{len(dh):,} presses in the opponent's half · {succ:.0%} win "
                  f"the ball within 5 s (league: {lg_succ:.0%})", fontsize=9,
                  color="#333")
-    cap = ("Deviation from the league: red zones are where this team presses "
-           "more often than the average side, blue zones where it presses less, "
-           "and white means it presses just like everyone else — the colour "
-           "scale is identical for all 20 teams. Solid dark line: the team's "
-           "average pressing height; dashed grey: the league's.")
+    cap = ("Chance-adjusted deviation from the league: for every spot, the "
+           "team's pressing rate (pressure events per opponent on-ball action "
+           "there) is compared with the average side's \u2014 red = presses more "
+           "than a typical team would in the same situation, blue = less, white "
+           "= just like everyone else; one scale for all 20 teams. Solid dark "
+           "line: the team's average pressing height; dashed grey: the "
+           "league's.")
     return fig, cap
 
 
@@ -466,29 +531,40 @@ def counter_map(team):
 
 
 def wide_map(team):
-    """Flank preference on the pitch: the two wide lanes shaded by how much of
-    the build-up runs through them, entry dots for texture."""
-    d = p3_entries(team)
+    """Which channel the team enters the final third through, vs the league:
+    each zone-grid channel is shaded by the team's entry share minus the
+    league's (purple = more, green = less), dots mark the entry points."""
+    data = entry_shares()
     pitch, fig, ax = draw_pitch()
-    if not len(d):
-        return fig, "No wide build-ups found for this team."
-    left = float((d.y < 40).mean())
-    lg_left = league_left_share() or 0.5
-    # shade each wide lane of the attacking half; alpha scales with the share
-    for y0, share in [(0, left), (62, 1 - left)]:
-        ax.add_patch(Rectangle((60, y0), 60, 18, facecolor=PL_PURPLE,
-                               alpha=0.12 + 0.55 * share, zorder=1))
-    pitch.scatter(d.x, d.y, ax=ax, s=22, color=PL_PURPLE, alpha=0.35, zorder=3)
-    ax.text(90, 9, f"{left:.0%}", fontsize=16, color="white", ha="center",
-            va="center", fontweight="bold", zorder=4)
-    ax.text(90, 71, f"{1 - left:.0%}", fontsize=16, color="white", ha="center",
-            va="center", fontweight="bold", zorder=4)
-    ax.set_title(f"{len(d)} wide build-ups · left {left:.0%} vs right "
-                 f"{1 - left:.0%} (league: {lg_left:.0%} / {1 - lg_left:.0%})",
+    if data is None:
+        return fig, "No final-third entries found."
+    d, shares, league, vmax = data
+    if team not in shares.index:
+        return fig, "No final-third entries found for this team."
+    mine = shares.loc[team]
+    cmap, norm = plt.colormaps["PRGn_r"], plt.Normalize(-vmax, vmax)
+    for ch, (y0, y1) in CHANNEL_BANDS.items():
+        diff = float(mine[ch] - league[ch])
+        ax.add_patch(Rectangle((80, y0), 40, y1 - y0, zorder=1,
+                               facecolor=cmap(norm(diff)), alpha=0.8))
+        ax.text(100, (y0 + y1) / 2, f"{mine[ch]:.0%}\nleague {league[ch]:.0%}",
+                fontsize=8.5, ha="center", va="center", color="#222", zorder=5,
+                linespacing=1.5,
+                bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="none",
+                          alpha=0.88))
+    pts = d[d.team == team]
+    pitch.scatter(pts.x, pts.y, ax=ax, s=14, color=PL_PURPLE, alpha=0.25,
+                  zorder=3)
+    wide_t = float(mine["left"] + mine["right"])
+    wide_l = float(league["left"] + league["right"])
+    ax.set_title(f"{len(pts)} open-play entries into the final third · "
+                 f"{wide_t:.0%} through the wings (league: {wide_l:.0%})",
                  fontsize=9, color="#333")
-    cap = ("The darker lane is the preferred flank; the numbers give the "
-           "left/right split. Dots mark where the build-ups entered the "
-           "final third.")
+    cap = ("Where the team's open-play moves first enter the final third, split "
+           "by the graph's three pitch channels. Each channel is shaded by how "
+           "the team's share of entries through it compares with the average "
+           "side's (purple = more, green = less; one scale for all 20 teams); "
+           "dots mark the entry events.")
     return fig, cap
 
 
