@@ -19,10 +19,9 @@ from .cypher import P2_EXCLUDED_PATTERNS, PATTERNS, REGAIN_OUTCOMES
 INDEXES = [
     "CREATE INDEX pattern_instance_key IF NOT EXISTS "
     "FOR (pi:PatternInstance) ON (pi.pattern, pi.match_id, pi.anchor)",
-    # per-match entry points: the composite :Event(match_id, idx) index from the
-    # loader is unusable without an idx predicate (composite indexes need
-    # predicates on every property), so the pattern queries fell back to label
-    # scans over the whole season (see generated/profiles/, LO6)
+    # the composite :Event(match_id, idx) index from the loader is not used when a
+    # query only filters on match_id, so without these the pattern queries scanned
+    # the whole season for every match (see generated/profiles-before-index/)
     "CREATE INDEX event_match_only IF NOT EXISTS FOR (e:Event) ON (e.match_id)",
     "CREATE INDEX possession_match IF NOT EXISTS "
     "FOR (po:Possession) ON (po.match_id)",

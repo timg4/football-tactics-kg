@@ -1,5 +1,7 @@
-# Phase 5 only (LO1/LO8 experiment). Install into the venv when needed:
-#   pip install -r requirements-embeddings.txt
-# If resolution fails on this Python version, create a pyenv 3.11 venv instead.
+# separate venv for the embedding experiment (torch is big)
+# tested with pykeen 1.11 / torch 2.12 (CPU)
 torch
 pykeen>=1.10
+pandas>=2.0
+numpy>=1.26
+scipy>=1.11

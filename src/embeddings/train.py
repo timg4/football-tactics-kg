@@ -1,10 +1,9 @@
-"""Train TransE/ComplEx on the exported triples and evaluate link prediction
-(LO1); compare embedding-space team neighbours with the symbolic Phase-4 style
-clusters (LO12) and read the held-out evaluation as KG completion (LO8).
+"""Train TransE and ComplEx on the exported triples, evaluate link prediction and
+check if a team's nearest neighbour in the embedding is in the same style cluster
+as in the dashboard (Ward clustering of the style metrics).
 
-Runs in the dedicated embeddings venv (.venv-emb, see requirements-embeddings.txt)
-and deliberately has no Neo4j dependency — input is generated/embeddings/triples.tsv
-from export_triples.py.
+Runs in the separate embeddings venv (.venv-emb, requirements-embeddings.txt) and
+does not need Neo4j, the input is generated/embeddings/triples.tsv.
 
 Usage:  .venv-emb/Scripts/python -m src.embeddings.train
 """
@@ -43,7 +42,7 @@ def train(model_name, training, validation, testing, seed=SEED):
 
 
 def team_neighbours(res, tf, teams):
-    """Cosine nearest neighbours among team entities (TransE vectors)."""
+    """Three nearest teams by cosine similarity (ComplEx: real + imaginary part)."""
     emb = res.model.entity_representations[0](indices=None).detach().cpu().numpy()
     if np.iscomplexobj(emb):
         emb = np.concatenate([emb.real, emb.imag], axis=1)

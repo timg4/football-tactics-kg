@@ -1,4 +1,4 @@
-# StatsBomb data (12 GB) — clone from https://github.com/statsbomb/open-data
+# StatsBomb data (~12 GB), clone from https://github.com/statsbomb/open-data
 open-data/
 
 # Neo4j container state
@@ -6,19 +6,20 @@ neo4j/
 
 # Python
 .venv/
+.venv-emb/
 __pycache__/
 *.pyc
-.ipynb_checkpoints/
 
-# Generated artifacts (Datalog facts, triple exports, results)
-generated/
+# Datalog fact exports are large (~400 MB), regenerate with src.datalog.export.
+# The other outputs in generated/ are small and committed as results.
+generated/datalog/
 
-# Local tooling config (platform-specific paths)
-.claude/
-
-# Downloaded club crests + PL logo (regenerate via src.dashboard.fetch_assets;
-# trademarks of their clubs, kept out of the repo)
+# Club crests + PL logo (trademarks, regenerate with src.dashboard.fetch_assets)
 src/dashboard/assets/
 
-# macOS
+# Course material and local tool config, not part of the project
+Inhalt/
+CLAUDE.md
+.claude/
+
 .DS_Store

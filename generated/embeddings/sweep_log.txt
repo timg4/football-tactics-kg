@@ -1,0 +1,19 @@
+9300 triples, 20 teams, chance same-cluster baseline = 6.0/20
+seed   42 TransE   mrr=0.255 hits@1=0.021 hits@3=0.394 hits@10=0.721 cluster=5/20
+seed   42 ComplEx  mrr=0.265 hits@1=0.120 hits@3=0.334 hits@10=0.553 cluster=9/20
+seed 1040 TransE   mrr=0.250 hits@1=0.024 hits@3=0.376 hits@10=0.716 cluster=7/20
+seed 1040 ComplEx  mrr=0.350 hits@1=0.216 hits@3=0.416 hits@10=0.618 cluster=4/20
+seed    7 TransE   mrr=0.278 hits@1=0.050 hits@3=0.417 hits@10=0.735 cluster=3/20
+seed    7 ComplEx  mrr=0.325 hits@1=0.182 hits@3=0.398 hits@10=0.604 cluster=6/20
+seed  123 TransE   mrr=0.274 hits@1=0.041 hits@3=0.420 hits@10=0.725 cluster=6/20
+seed  123 ComplEx  mrr=0.313 hits@1=0.159 hits@3=0.394 hits@10=0.628 cluster=5/20
+seed 2024 TransE   mrr=0.273 hits@1=0.039 hits@3=0.423 hits@10=0.728 cluster=6/20
+seed 2024 ComplEx  mrr=0.344 hits@1=0.193 hits@3=0.426 hits@10=0.629 cluster=11/20
+seed   99 TransE   mrr=0.256 hits@1=0.044 hits@3=0.369 hits@10=0.690 cluster=4/20
+seed   99 ComplEx  mrr=0.340 hits@1=0.197 hits@3=0.427 hits@10=0.609 cluster=7/20
+seed  512 TransE   mrr=0.267 hits@1=0.041 hits@3=0.404 hits@10=0.717 cluster=4/20
+seed  512 ComplEx  mrr=0.310 hits@1=0.153 hits@3=0.394 hits@10=0.626 cluster=10/20
+seed 2718 TransE   mrr=0.273 hits@1=0.035 hits@3=0.426 hits@10=0.745 cluster=4/20
+seed 2718 ComplEx  mrr=0.320 hits@1=0.189 hits@3=0.372 hits@10=0.602 cluster=10/20
+TransE   mrr=0.266+/-0.010  hits@1=0.037+/-0.009  hits@3=0.404+/-0.021  hits@10=0.722+/-0.015  cluster=4.9+/-1.3 [3-7]  vs chance: t=-2.35 p=0.051
+ComplEx  mrr=0.321+/-0.025  hits@1=0.176+/-0.029  hits@3=0.395+/-0.029  hits@10=0.608+/-0.023  cluster=7.8+/-2.4 [4-11]  vs chance: t=1.90 p=0.099

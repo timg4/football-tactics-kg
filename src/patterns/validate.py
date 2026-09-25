@@ -1,9 +1,8 @@
 """Validate materialized patterns against StatsBomb's own signals.
 
-P1 vs the vendor-computed `counterpress` flag (pressing within 5s of an
-open-play turnover) and P2 vs `play_pattern = 'From Counter'`. The signals have
-different anchor semantics, so we expect strong -- not perfect -- agreement
-(docs/patterns.md, validation hooks).
+P1 is compared with the `counterpress` flag (pressing within 5s of an open-play
+turnover) and P2 with `play_pattern = 'From Counter'`. Both signals are defined
+differently from our patterns, so this is a plausibility check, not ground truth.
 
 Usage:  python -m src.patterns.validate
 """
@@ -62,12 +61,14 @@ def main():
             MATCH (po:Possession {play_pattern:'From Counter'})
             WHERE EXISTS { MATCH (sh:Shot)-[:PART_OF]->(po) }
             OPTIONAL MATCH (pi:PatternInstance {pattern:'P2'})-[:MATCHES]->(po)
-            RETURN count(DISTINCT po) AS total, count(DISTINCT pi) AS covered
+            // count possessions, not instances (a possession can have 2 shots)
+            RETURN count(DISTINCT po) AS total,
+                   count(DISTINCT CASE WHEN pi IS NOT NULL THEN po END) AS covered
         """).single()
         print(f"'From Counter' possessions with a shot captured by P2: "
               f"{row['covered']}/{row['total']} ({pct(row['covered'], row['total'])})")
 
-        # baseline: P2 hit rate over all open-play own-half possessions
+        # baseline: share of 'From Counter' among all possessions
         row = s.run("""
             MATCH (po:Possession)
             RETURN count(po) AS total,

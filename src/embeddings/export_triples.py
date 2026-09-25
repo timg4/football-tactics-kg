@@ -1,17 +1,16 @@
-"""Flatten the property graph into (head, relation, tail) triples for PyKEEN.
+"""Export the player/team layer of the graph as (head, relation, tail) triples.
 
-Embedding models need a symbolic triple KG: literals and the 1.3M-event stream
-cannot embed meaningfully, so we export the *aggregated* player/team layer
-(docs/plan.md Phase 5). Relations:
+The event stream itself does not work for embeddings (NEXT is only a chain and
+most of the information is in numeric properties), so we aggregate to players
+and teams:
 
-  plays_for         (player, team)      from PLAYED_IN (team_id)
+  plays_for         (player, team)      from PLAYED_IN
   plays_position    (player, position)  starting positions from PLAYED_IN
-  passes_to         (player, player)    completed passes, aggregated, >= MIN_PASSES
-  exhibits_pattern  (player, pattern)   anchor involvement in P1-P3 instances,
-                                        >= MIN_INSTANCES
+  passes_to         (player, player)    completed passes, pairs with >= MIN_PASSES
+  exhibits_pattern  (player, pattern)   player in >= MIN_INSTANCES instances
 
-Output: generated/embeddings/triples.tsv (tab-separated h, r, t).
-Usage:  python -m src.embeddings.export_triples   (main .venv)
+Output: generated/embeddings/triples.tsv (tab separated, no header)
+Usage:  python -m src.embeddings.export_triples   (main .venv, needs Neo4j)
 """
 
 import pandas as pd

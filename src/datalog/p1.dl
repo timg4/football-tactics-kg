@@ -4,9 +4,8 @@
 //
 //   souffle -F generated/datalog -D generated/datalog src/datalog/p1.dl
 //
-// reach/3 is the recursive core (LO2): the transitive closure of `next`
-// bounded by the 5-second window and the period -- exactly the
-// NEXT*1..k path semantics of the Cypher variant.
+// reach/3 is the recursive part: the transitive closure of `next`, bounded by
+// the 5 second window, the period and 10 hops (same as NEXT*1..10 in Cypher).
 
 .type Eid <: symbol
 

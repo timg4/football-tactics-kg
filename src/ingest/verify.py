@@ -1,10 +1,9 @@
-"""Verify the ingested KG against the source JSON (docs/plan.md Phase 2 checks).
+"""Check the loaded graph against the source JSON files.
 
 Usage: python -m src.ingest.verify
 """
 
 import json
-import random
 
 from . import common
 from .common import DATA_DIR
@@ -23,45 +22,54 @@ def main():
         counts = {r["label"]: r["n"] for r in s.run(
             "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS n")}
         print("Node counts:", dict(sorted(counts.items(), key=lambda kv: -kv[1])))
-
-        loaded = [r["mid"] for r in s.run("MATCH (e:Event) RETURN DISTINCT e.match_id AS mid")]
-        check("matches with events", len(loaded) > 0, len(loaded))
         check("teams", counts.get("Team", 0) == 20, counts.get("Team"))
         check("zones", counts.get("Zone", 0) == 9, counts.get("Zone"))
 
-        # per-match: event counts match the source file, NEXT chain is a single path
-        sample = random.sample(loaded, min(5, len(loaded)))
-        for mid in sample:
+        # events and NEXT edges per match, compared with the length of every event file
+        per_match = {r["mid"]: (r["nodes"], r["next_edges"]) for r in s.run("""
+            MATCH (e:Event)
+            OPTIONAL MATCH (e)-[r:NEXT]->(:Event)
+            RETURN e.match_id AS mid, count(DISTINCT e) AS nodes, count(r) AS next_edges
+        """)}
+        check("matches with events", len(per_match) > 0, len(per_match))
+        bad_count, bad_chain, src_total = [], [], 0
+        for mid, (nodes, next_edges) in sorted(per_match.items()):
             src_n = len(json.loads((DATA_DIR / "events" / f"{mid}.json").read_text(encoding="utf-8")))
-            row = s.run("""
-                MATCH (e:Event {match_id: $mid})
-                OPTIONAL MATCH (e)-[r:NEXT]->(:Event)
-                RETURN count(DISTINCT e) AS nodes, count(r) AS next_edges
-            """, mid=mid).single()
-            check(f"match {mid} event count", row["nodes"] == src_n,
-                  f"kg={row['nodes']} src={src_n}")
-            check(f"match {mid} NEXT chain", row["next_edges"] == src_n - 1,
-                  f"{row['next_edges']} edges for {src_n} events")
+            src_total += src_n
+            if nodes != src_n:
+                bad_count.append(mid)
+            if next_edges != src_n - 1:
+                bad_chain.append(mid)
+        check(f"event count equals file length ({len(per_match)} matches)", not bad_count,
+              bad_count[:5])
+        check("NEXT chain has n-1 edges per match", not bad_chain, bad_chain[:5])
+        check("total events", counts.get("Event") == src_total,
+              f"kg={counts.get('Event')} src={src_total}")
 
-        # chain integrity globally: exactly one chain start (in-degree 0) per match
+        # exactly one chain start (in-degree 0) per match
         row = s.run("""
             MATCH (e:Event) WHERE NOT (:Event)-[:NEXT]->(e)
             RETURN count(e) AS starts
         """).single()
-        check("one NEXT-chain start per match", row["starts"] == len(loaded),
-              f"{row['starts']} starts / {len(loaded)} matches")
+        check("one NEXT chain start per match", row["starts"] == len(per_match),
+              f"{row['starts']} starts / {len(per_match)} matches")
 
-        # every event is in exactly one possession, possessions belong to a team
         row = s.run("""
             MATCH (e:Event)
             OPTIONAL MATCH (e)-[:PART_OF]->(p:Possession)
             WITH e, count(p) AS np WHERE np <> 1
             RETURN count(e) AS bad
         """).single()
-        check("events in exactly one possession", row["bad"] == 0, row["bad"])
+        check("every event in exactly one possession", row["bad"] == 0, row["bad"])
 
-        # full-season expectations (only meaningful after a complete load)
-        if len(loaded) == 380:
+        row = s.run("""
+            MATCH (p:Possession) WHERE NOT (p)-[:POSSESSION_BY]->(:Team)
+            RETURN count(p) AS bad
+        """).single()
+        check("every possession has a team", row["bad"] == 0, row["bad"])
+
+        # only meaningful after a complete load
+        if len(per_match) == 380:
             row = s.run("""
                 MATCH (t:Team)-[r:HOME_IN|AWAY_IN]->(:Match)
                 WITH t, count(r) AS games

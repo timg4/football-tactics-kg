@@ -1,6 +1,6 @@
-"""Per-team style metrics from the materialized PatternInstances (Phase 4, LO11).
+"""Per-team style metrics from the PatternInstance nodes.
 
-Metric definitions follow docs/patterns.md §Team-style metrics:
+Definitions (see docs/patterns.md):
   pressing   = P1 instances per opponent possession
   directness = P2 instances per own open-play possession starting in the own half
   wide       = P3 instances per own Regular-Play possession reaching the final third

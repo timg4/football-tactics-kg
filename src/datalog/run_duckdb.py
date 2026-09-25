@@ -1,9 +1,10 @@
-"""Execute the Datalog rules for P1/P2 as DuckDB recursive CTEs and
-cross-validate the result against the Cypher PatternInstances in Neo4j.
+"""Run P1/P2 as recursive SQL in DuckDB and compare the per-match counts with
+the Cypher PatternInstances in Neo4j.
 
-The recursive `reach` CTE is the SQL spelling of the recursive Datalog rule in
-src/datalog/p1.dl (lecture KG-04: recursion in SQL vs Datalog). Soufflé itself
-is not available on Windows; the .dl files run unchanged on macOS/Linux.
+The recursive `reach` CTE is the SQL version of the `reach` rule in p1.dl.
+Soufflé has no Windows build, so on Windows this is the way to run the rules.
+If Soufflé was run (it writes p1.csv / p2.csv into generated/datalog), its
+output is compared with Cypher as well.
 
 Usage:  python -m src.datalog.run_duckdb   (after python -m src.datalog.export)
 """
@@ -97,27 +98,47 @@ def cypher_counts(pattern):
     return out
 
 
-def compare(name, sql, db):
-    t0 = time.time()
-    dd = {mid: n for mid, n in db.execute(sql).fetchall()}
-    dt = time.time() - t0
-    cy = cypher_counts(name.upper())
-    total_dd, total_cy = sum(dd.values()), sum(cy.values())
-    mids = set(dd) | set(cy)
-    diff = {m: (dd.get(m, 0), cy.get(m, 0)) for m in mids
-            if dd.get(m, 0) != cy.get(m, 0)}
+def souffle_counts(name, db):
+    """Per-match counts from Soufflé's output file, or None if it was not run."""
+    path = OUT_DIR / f"{name.lower()}.csv"
+    if not path.exists():
+        return None
+    rows = db.execute(f"""
+        SELECT e.mid, count(DISTINCT s.eid)
+        FROM read_csv('{path.as_posix()}', header = false, delim = '\t',
+                      columns = {{'eid': 'VARCHAR'}}) s
+        JOIN event e ON e.eid = s.eid
+        GROUP BY e.mid
+    """).fetchall()
+    return dict(rows)
+
+
+def compare(label, counts, cy):
+    total, total_cy = sum(counts.values()), sum(cy.values())
+    mids = set(counts) | set(cy)
+    diff = {m: (counts.get(m, 0), cy.get(m, 0)) for m in mids
+            if counts.get(m, 0) != cy.get(m, 0)}
     status = "MATCH" if not diff else f"MISMATCH in {len(diff)} matches"
-    print(f"{name}: DuckDB {total_dd} vs Cypher {total_cy} "
-          f"({len(mids)} matches, {dt:.1f}s) -> {status}")
+    print(f"{label}: {total} vs Cypher {total_cy} ({len(mids)} matches) -> {status}")
     for m, (a, b) in sorted(diff.items())[:10]:
-        print(f"  match {m}: duckdb={a} cypher={b}")
+        print(f"  match {m}: {a} vs cypher {b}")
     return not diff
 
 
 def main():
     db = duckdb.connect(str(OUT_DIR / "facts.duckdb"), read_only=True)
-    ok = compare("P1", P1_SQL, db)
-    ok &= compare("P2", P2_SQL, db)
+    ok = True
+    for name, sql in (("P1", P1_SQL), ("P2", P2_SQL)):
+        cy = cypher_counts(name)
+        t0 = time.time()
+        dd = dict(db.execute(sql).fetchall())
+        print(f"{name} DuckDB query took {time.time() - t0:.1f}s")
+        ok &= compare(f"{name} DuckDB", dd, cy)
+        sf = souffle_counts(name, db)
+        if sf is None:
+            print(f"{name} Souffle: no {name.lower()}.csv found, skipped")
+        else:
+            ok &= compare(f"{name} Souffle", sf, cy)
     db.close()
     print("\nCross-validation " + ("PASSED" if ok else "FAILED"))
 

@@ -1,9 +1,8 @@
 """Fetch team crests + the Premier League logo into src/dashboard/assets/.
 
-Crests come from TheSportsDB's free API (badge PNGs on their CDN). Saved as
-<team_id>.png so the dashboard can look them up by StatsBomb team id. A colored
-initials badge is drawn as a fallback for any crest that fails to download, so
-the dashboard never breaks on a missing file.
+Crests come from TheSportsDB's free API and are saved as <team_id>.png so the
+dashboard can look them up by StatsBomb team id. The dashboard also runs without
+them, it just shows no crests.
 
 Usage:  python -m src.dashboard.fetch_assets
 

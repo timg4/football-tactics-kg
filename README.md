@@ -1,197 +1,164 @@
 # A Temporal Football Knowledge Graph
 
-### Tactical Pattern Discovery and Team-Style Comparison
+**Tactical pattern discovery and team style comparison**
 
-Portfolio project for the TU Wien course **Knowledge Graphs** (VU 192.116, 2026S).
-Tim Greß (12412672), Jan Tölken (12432831).
+Mini-project for *Knowledge Graphs* (VU 192.116, TU Wien, 2026S, 6 ECTS)
+Tim Greß (12412672), Jan Tölken (12432831)
 
-We turn a full season of raw football event data into a **temporal knowledge graph**, express
-tactical concepts ("press high and win the ball back", "win it deep and shoot fast", "build up
-through the wings") as **graph queries and recursive rules**, and use the patterns they find to
-**compare how the 20 Premier League teams play**. On top of the graph sit a recursive-logic
-cross-check, an analytics dashboard, and a knowledge-graph-embedding experiment.
+We load one full season of StatsBomb event data (Premier League 2015/16, 380
+matches, ~1.3M events) into a temporal knowledge graph in Neo4j, define three
+tactical patterns as graph queries and as recursive Datalog rules, write the
+matches back into the graph, and use them to compare the playing styles of all
+20 teams in a Streamlit dashboard. On top of that we train KG embeddings
+(TransE, ComplEx) with PyKEEN.
 
-**Data:** [StatsBomb Open Data](https://github.com/statsbomb/open-data), Premier League 2015/16 —
-380 matches, ~1.3 million events.
-
----
-
-## What the project does
-
-The pipeline goes from JSON event files to tactical insight in five stages:
+## Pipeline
 
 ```
-StatsBomb JSON          Neo4j property graph        Tactical patterns          Team style
-(380 matches,    ──▶    1.3M events, possessions,  ──▶  P1/P2/P3 as Cypher  ──▶  metrics, clustering,
- 1.3M events)           zones, NEXT/PART_OF edges        + recursive Datalog       dashboard, embeddings
+StatsBomb JSON --> Neo4j graph --> patterns P1-P3 --> style metrics --> dashboard
+                   (events,        (Cypher, written    per team
+                    NEXT chain,     back as nodes;
+                    possessions,    Datalog/SQL as
+                    zones)          cross-check)
+                        \
+                         --> triples --> PyKEEN (TransE, ComplEx)
 ```
 
-1. **Build the graph** — every event becomes a node, ordered by explicit `NEXT` edges, grouped
-   into possessions, located in pitch zones, attributed to teams and players. *(schema design + mapping)*
-2. **Mine tactical patterns** — three patterns are defined formally and run as Cypher path queries,
-   materializing their matches back into the graph as `PatternInstance` nodes (derived knowledge).
-3. **Re-express the patterns as logic** — patterns P1/P2 are written as recursive Datalog rules
-   (Soufflé) and as recursive SQL CTEs (DuckDB), and cross-validated against the Cypher counts
-   *to the exact instance*.
-4. **Compare team styles** — per-team style metrics are computed from the pattern instances,
-   normalized into style vectors, and explored through PCA, clustering, and a Streamlit dashboard.
-5. **Learn embeddings** — the graph is exported to triples and fed to PyKEEN (TransE, ComplEx) for
-   a link-prediction experiment, whose learned team neighbourhoods are cross-checked against the
-   symbolic style clusters.
+1. **Graph** (`src/ingest`): every event is a node, `NEXT` edges give the order
+   within a match, possessions and a 3×3 pitch grid are nodes as well.
+   Schema and mapping: [docs/schema.md](docs/schema.md).
+2. **Patterns** (`src/patterns`): three tactical patterns as Cypher queries, every
+   match is stored as a `PatternInstance` node with edges to the events it came
+   from. Definitions: [docs/patterns.md](docs/patterns.md).
+3. **Datalog** (`src/datalog`): P1 (recursive) and P2 as Soufflé rules and as
+   recursive SQL in DuckDB, compared with the Cypher results per match.
+4. **Style comparison** (`src/dashboard`): per-team metrics from the pattern
+   instances and a Streamlit dashboard.
+5. **Embeddings** (`src/embeddings`): the player/team layer exported as triples,
+   link prediction with TransE and ComplEx over 8 seeds.
 
----
+## Patterns
 
-## The knowledge graph
+| Pattern | Idea | Instances |
+|---|---|---|
+| P1 Pressing regain | pressure in the opponent half, ball won back within 5 s | 9,121 |
+| P2 Fast transition | open-play possession starting in the own half, shot within 15 s and ≥ 30 units forward | 979 |
+| P3 Wide build-up | Regular Play possession with ≥ 3 own events in the wide middle third, then entry into the final third on a wing | 6,998 |
 
-A **temporal property graph** in Neo4j: events are first-class nodes carrying time and location, so
-*sequence* patterns become *path* patterns and recursion (variable-length sequences) maps naturally
-to Cypher and Datalog. Full rationale and the data-model comparison are in [`docs/schema.md`](docs/schema.md).
+## Results
 
-**Nodes** — `Match`, `Team`, `Player`, `Event` (with subtype labels `Pass`, `Shot`, `Pressure`,
-`Carry`, `Duel`, …), `Possession`, `Zone` (a static 3×3 pitch grid), and the derived `PatternInstance`.
+**Graph**: 1,313,773 events, 71,884 possessions, 644 players, 380 matches,
+20 teams. `verify.py` checks the event count and `NEXT` chain of every match
+against the source files.
 
-**Key relationships** — `(:Event)-[:NEXT]->(:Event)` (total temporal order per match),
-`-[:PART_OF]->(:Possession)`, `-[:BY_TEAM]->(:Team)`, `-[:BY_PLAYER]->(:Player)`,
-`-[:IN_ZONE]->(:Zone)`, `-[:RECEIVED_BY]->(:Player)`, plus `PatternInstance` provenance edges.
+**Validation** against StatsBomb labels: 30.5 % of P2 possessions are labelled
+"From Counter" by StatsBomb vs. 1.8 % of all possessions. P1 overlaps only
+weakly with the `counterpress` flag (39.6 % vs. 36.9 %), which measures
+something different (pressing after losing the ball, successful or not).
 
-After ingestion the graph holds **1,313,773 events, 71,884 possessions, 644 players, 380 matches,
-20 teams**, verified 1:1 against the source JSON (`python -m src.ingest.verify`).
+**Datalog cross-check**: the DuckDB version of P1 and P2 gives exactly the same
+number of instances per match as Cypher (9,121 and 979).
 
----
+**Team styles**: most pressing are Tottenham, Liverpool and Man City, most direct
+is Leicester (the champions of that season, known for counter-attacks), most
+wide build-up is Man United.
 
-## The tactical patterns
-
-Formal definitions (parameters, KG semantics, validation hooks) live in
-[`docs/patterns.md`](docs/patterns.md). Each match is materialized as a `PatternInstance` node.
-
-| Pattern | Idea | Definition (short) | Instances |
-|---|---|---|---|
-| **P1 — Pressing Regain** | Press high, win it back within seconds | A `Pressure` in the opponent half followed within 5 s (along the `NEXT` chain) by the same team regaining possession | **9,121** |
-| **P2 — Fast Transition** | Win it deep, shoot fast | An open-play possession starting in the own half that produces a shot within 15 s and ≥ 30 m of forward progress | **979** |
-| **P3 — Wide Build-Up** | Constructed progression through the wings | A Regular-Play possession with ≥ 3 events in the wide middle third, then entering the wide final third | **6,998** |
-
-**Validation against StatsBomb's own signals** (`python -m src.patterns.validate`):
-P2 is strongly enriched for StatsBomb's `From Counter` label (30.5 % vs a 1.8 % baseline ≈ 17×);
-P1 overlaps the `counterpress` flag as expected for its different anchor semantics.
-Face validity is strong: P1 is topped by the league's pressing sides (Spurs, Liverpool, City),
-**P2 by Leicester — that season's counter-attacking champions** — and P3 by van Gaal's possession-based
-Manchester United.
-
----
-
-## Team-style comparison
-
-From the pattern instances we derive per-team style metrics (`python -m src.dashboard.metrics`):
-
-- **Pressing intensity** — P1 instances per opponent possession
-- **Directness** — P2 instances per own-half open-play possession
-- **Wide orientation** — P3 instances per Regular-Play possession reaching the final third
-- plus **possession share** and **mean possession length** as context
-
-These form normalized style vectors used for PCA, Ward clustering, and cosine similarity. The
-**Streamlit dashboard** (`streamlit run src/dashboard/app.py`) presents:
-
-- **League overview** — style table, PCA "style map", clustering dendrogram, similarity heatmap
-- **Team profile** — ranked metrics, a z-score radar vs the league, and `mplsoccer` pitch maps per
-  pattern (P1 pressure heatmap, P2 start→shot arrows, P3 final-third entry points)
-- **Compare teams** — radar overlay and side-by-side pitch maps for any two teams
-
----
-
-## Knowledge-graph embeddings
-
-The graph is flattened to **9,300 triples over 596 entities and 4 relations** (`plays_for`,
-`plays_position`, `passes_to`, `exhibits_pattern`) and trained with PyKEEN. Because the graph is
-small, every number below is the mean ± standard deviation over **8 random seeds**
-(`python -m src.embeddings.sweep`):
+**Embeddings** (filtered link prediction on the test split, mean ± std over 8 seeds):
 
 | Model | MRR | Hits@1 | Hits@3 | Hits@10 |
 |---|---|---|---|---|
 | TransE | 0.266 ± 0.010 | 0.037 ± 0.009 | 0.404 ± 0.021 | 0.722 ± 0.015 |
 | ComplEx | 0.321 ± 0.025 | 0.176 ± 0.029 | 0.395 ± 0.029 | 0.608 ± 0.023 |
 
-TransE's near-zero Hits@1 next to ComplEx illustrates the classic difficulty translational models
-have with 1-to-N relations — consistent across every seed. Interestingly TransE is the *better*
-model at Hits@10 but five times worse at Hits@1: it places the right entity in the right region
-without pinning it down.
+TransE almost never ranks the right entity first but often has it in the top 10,
+which fits the known problem of translation models with 1-to-N relations
+(many players → one team). We also checked if a team's nearest neighbour in the
+embedding space is in the same style cluster as in the dashboard: this is not
+better than chance (ComplEx 7.8/20, TransE 4.9/20, chance 6.0/20). With a single
+seed we first got 9/20, which is why all embedding numbers are over 8 seeds.
 
-As a symbolic-vs-learned cross-check we asked whether a team's nearest embedding neighbour shares
-its style cluster. It does not, reliably: ComplEx reaches 7.8 ± 2.6 of 20 and TransE 4.9 ± 1.4
-against a chance level of **6.0/20** (the clusters are unequally sized, so chance is not 1/4);
-neither is statistically distinguishable from chance. At this graph size the learned
-representation does **not** recover the rule-derived style structure — a single seed had
-suggested otherwise (9/20), which is why the experiment is reported over multiple seeds.
-
----
+All numbers above can be reproduced with the scripts below. The small result
+files are committed in `generated/` (style metrics, PROFILE plans before/after
+the index fix, embedding results).
 
 ## Setup
 
+Needs Docker and Python (tested with 3.13).
+
 ```bash
-# 1. Data — clone StatsBomb open data into ./open-data (gitignored, ~12 GB)
+# StatsBomb data (~12 GB, not in the repo)
 git clone https://github.com/statsbomb/open-data.git
 
-# 2. Neo4j 5.26 + APOC (browser http://localhost:7474, bolt :7687, auth neo4j/kgfootball)
+# Neo4j 5.26 + APOC, browser on http://localhost:7474 (neo4j / kgfootball)
 docker compose up -d
 
-# 3. Python environment (3.13)
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-> **Windows note:** all JSON is read with explicit UTF-8; no extra configuration needed.
-
-## Running the pipeline
+## Running
 
 ```bash
-# Build & verify the knowledge graph (resumable, idempotent per match; ~20 min)
+# 1. build the graph (~20 min, can be restarted, already loaded matches are skipped)
 python -m src.ingest.load
 python -m src.ingest.verify
 
-# Mine tactical patterns → PatternInstance nodes, then validate & profile
+# 2. patterns
 python -m src.patterns.run
 python -m src.patterns.validate
-python -m src.patterns.profile          # PROFILE plans for the scalability write-up
+python -m src.patterns.profile          # PROFILE plans -> generated/profiles/
 
-# Recursive-logic cross-check (Datalog ≡ Cypher)
-python -m src.datalog.export --tsv      # facts → DuckDB + Soufflé .facts
-python -m src.datalog.run_duckdb        # recursive CTEs vs Cypher counts (exact match)
-#   Soufflé (macOS/Linux): souffle -F generated/datalog -D generated/datalog src/datalog/p1.dl
+# 3. Datalog / recursive SQL cross-check
+python -m src.datalog.export --tsv
+python -m src.datalog.run_duckdb
+# Soufflé (macOS/Linux only), then run run_duckdb again to compare its output:
+souffle -F generated/datalog -D generated/datalog src/datalog/p1.dl
+souffle -F generated/datalog -D generated/datalog src/datalog/p2.dl
 
-# Team-style metrics + dashboard
+# 4. style metrics + dashboard
 python -m src.dashboard.metrics
-python -m src.dashboard.fetch_assets      # club crests + PL logo (optional; graceful fallback)
+python -m src.dashboard.fetch_assets    # optional: club crests
 streamlit run src/dashboard/app.py
-
-# Embeddings (separate venv — heavy torch dependency)
-python -m venv .venv-emb && source .venv-emb/bin/activate
-pip install -r requirements-embeddings.txt
-python -m src.embeddings.export_triples
-python -m src.embeddings.train
 ```
 
-Generated artifacts (pattern profiles, Datalog facts, style metrics, triples, embedding results)
-are written to `generated/` (gitignored).
+Embeddings use their own venv because of torch:
 
-## Repository layout
+```bash
+python -m src.embeddings.export_triples           # in .venv, needs Neo4j
 
-| Path | Purpose |
-|---|---|
-| `src/ingest/` | JSON → Neo4j mapping pipeline (schema constraints, loaders, verification) |
-| `src/patterns/` | Tactical pattern Cypher queries, materialization, validation, profiling |
-| `src/datalog/` | Soufflé `.dl` rules + DuckDB recursive-CTE runner and cross-validation |
-| `src/dashboard/` | Team-style metrics and the Streamlit comparison app |
-| `src/embeddings/` | Triple export + PyKEEN link-prediction experiment |
-| `docs/` | `schema.md` (KG design), `patterns.md` (pattern definitions), `plan.md`, `handover.md` |
-| `notebooks/` | Exploration and analysis notebooks |
-| `open-data/` | StatsBomb data (gitignored — clone yourself, see Setup) |
+python -m venv .venv-emb
+source .venv-emb/bin/activate
+pip install -r requirements-embeddings.txt
+python -m src.embeddings.train                    # one run (seed 1040)
+python -m src.embeddings.sweep                    # 8 seeds -> generated/embeddings/sweep.json
+```
 
-## Tech stack
+## Repository
 
-Neo4j 5.26 (Cypher) · Python 3.13 (pandas, scikit-learn, mplsoccer) · DuckDB & Soufflé (recursive
-logic) · Streamlit (dashboard) · PyKEEN / PyTorch (embeddings) · Docker Compose.
+```
+src/
+  ingest/       JSON -> Neo4j loader, verification
+  patterns/     P1-P3 in Cypher, materialization, validation, profiling
+  datalog/      Soufflé rules (p1.dl, p2.dl), fact export, DuckDB runner
+  dashboard/    style metrics, Streamlit app, crest download
+  embeddings/   triple export, training, multi-seed sweep
+docs/
+  schema.md     graph schema, data model choice, JSON mapping
+  patterns.md   pattern definitions, validation, metrics
+  proposal.pdf  our one-page proposal
+generated/      results (the Datalog fact files are not committed, ~400 MB)
+```
 
-## Data attribution
+## Notes
 
-Data: [StatsBomb Open Data](https://github.com/statsbomb/open-data), used under their
-non-commercial license. Any analysis derived from this data credits StatsBomb as the source.
+- Soufflé has no Windows build. On Windows the rules run through the DuckDB
+  version, which is the same logic in recursive SQL.
+- All coordinates in StatsBomb are from the acting team's view (x = 120 is the
+  opponent's goal), so "own half" is `x < 60` for every event.
+
+## Data
+
+[StatsBomb Open Data](https://github.com/statsbomb/open-data), used under the
+StatsBomb non-commercial licence. Club crests are downloaded from TheSportsDB
+and are trademarks of the clubs, they are not part of this repository.

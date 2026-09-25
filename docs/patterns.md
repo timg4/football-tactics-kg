@@ -1,106 +1,131 @@
-# Tactical Patterns — Formal Definitions (LO2/LO6/LO11)
+# Tactical patterns
 
-Patterns are defined over the KG of docs/schema.md and implemented twice:
-as **Cypher path queries** (Phase 3, `src/patterns/`) and — for patterns 1–2 — as
-**recursive Datalog rules** (`src/datalog/`), cross-validated against each other.
-Every match of a pattern is **materialized as a `(:PatternInstance)` node** with
-`[:MATCHES]` provenance edges — derived knowledge that grows the KG (LO2 object
-creation, LO8 evolution) and feeds the dashboard without re-running the queries.
+Definitions of the three patterns over the schema in `schema.md`. All three are
+implemented in Cypher (`src/patterns/cypher.py`), P1 and P2 also as Datalog
+(`src/datalog/p1.dl`, `p2.dl`) and as recursive SQL for DuckDB
+(`src/datalog/run_duckdb.py`).
 
-Coordinates: all `x` values are from the *acting team's* attacking perspective
-(x → 120 = opponent goal), so "opponent half" is simply `x ≥ 60` regardless of team.
+Coordinates are always from the acting team's view (x = 120 is the opponent's
+goal), so "opponent half" is `x ≥ 60` for every team.
 
----
+## P1: Pressing regain
 
-## P1 — Pressing Regain
+A team presses high and wins the ball back within a few seconds.
 
-> Team T presses high and wins the ball back within seconds.
+A `Pressure` event `p` by team T with `p.x ≥ 60` counts if one of these holds
+within 5 seconds (same period):
 
-**Definition.** A `Pressure` event `p` by team T with `p.x ≥ minX` (default **60**,
-opponent half), such that within `Δt` seconds (default **5**, same period) along the
-`NEXT` chain there is a *regain event* `r` by T:
-`r ∈ {BallRecovery (not failed), Interception (outcome Won/Success*), Duel (outcome Won/Success*)}`,
-or the possession following `p`'s possession belongs to T.
+- **(a)** along the `NEXT` chain (at most 10 hops) there is a regain event by T:
+  a `BallRecovery` that did not fail, or an `Interception` / `Duel` with outcome
+  `Won`, `Success In Play` or `Success Out`
+- **(b)** the next possession belongs to T and its first event is within 5 s of
+  the pressure
 
-**KG semantics.** `(p:Pressure)-[:BY_TEAM]->(T)`, variable-length `(p)-[:NEXT*1..k]->(r)`
-bounded by `r.timestamp_s - p.timestamp_s ≤ Δt ∧ r.period = p.period`, `(r)-[:BY_TEAM]->(T)`.
+Branch (b) is needed because many turnovers after a press are not logged as a
+recovery event (e.g. the opponent passes the ball straight to us). A pressure
+that fulfils both branches still gives only one instance.
 
-**Validation hook.** StatsBomb's `counterpress` flag marks pressing actions within 5s of
-an open-play turnover — instance sets should correlate strongly (not exactly: different
-anchor semantics).
+Parameters: `minX = 60`, `dt = 5 s`, `k = 10` hops.
 
-**Parameters.** `minX = 60`, `Δt = 5 s`, `k = 10` (NEXT hop bound).
+## P2: Fast transition (counter-attack)
 
----
+A team wins the ball deep and shoots quickly.
 
-## P2 — Fast Transition (Counter-Attack)
+A possession of team T counts if
 
-> Win the ball deep, shoot fast.
+1. it is open play (not From Corner / Free Kick / Throw In / Kick Off / Penalty),
+2. its first event with a location lies in T's own half (`x ≤ 60`),
+3. it contains a shot by T within 15 s of that first event (same period),
+4. the shot is at least 30 units further up the pitch than the first event.
 
-**Definition.** A possession `P` of team T such that:
-1. its first event `f` lies in T's own half (`f.x ≤ 60`) and `P.play_pattern` is open play
-   (not From Corner / Free Kick / Throw In / Kick Off / Penalty),
-2. `P` contains a `Shot` event `s` with `s.timestamp_s − f.timestamp_s ≤ T_max`
-   (default **15 s**, same period),
-3. net forward progress `s.x − f.x ≥ minProgress` (default **30** pitch units).
+A possession with two such shots gives two instances.
 
-**KG semantics.** `(f)-[:PART_OF]->(P)<-[:PART_OF]-(s:Shot)`, `f` = event with minimal
-`idx` in `P`, `(P)-[:POSSESSION_BY]->(T)`.
+Parameters: `tMax = 15 s`, `minProgress = 30`, own half `60`.
 
-**Validation hook.** Overlap with StatsBomb `play_pattern = "From Counter"` possessions.
+## P3: Wide build-up
 
-**Parameters.** `T_max = 15 s`, `minProgress = 30`, own-half threshold `60`.
+A team builds up through the wings into the final third.
 
----
+A `Regular Play` possession of team T counts if
 
-## P3 — Wide Build-Up
+1. at least 3 events **of T** are in the wide middle-third zones
+   (`middle-left`, `middle-right`),
+2. a later event of T (higher `idx` than the 3rd wide event) is in
+   `final-left` or `final-right`.
 
-> Constructed progression through the wide channels into the final third.
+Only T's own events are counted because possessions also contain events of the
+defending team (pressures, duels).
 
-**Definition.** A possession `P` of team T such that:
-1. `P` contains ≥ `N` events (default **3**) in *middle-third wide zones*
-   (`middle-left` ∪ `middle-right`),
-2. a later event of `P` (higher `idx`) enters the *final third through a wide channel*
-   (`final-left` ∪ `final-right`),
-3. `P.play_pattern = "Regular Play"` (constructed build-up, not transitions/set pieces).
+Parameter: `n = 3`.
 
-**KG semantics.** Zone membership via `(:Event)-[:IN_ZONE]->(:Zone)`; ordering via `idx`.
+## PatternInstance nodes
 
-**Parameters.** `N = 3`, zone grid as in docs/schema.md (wide = y<18 ∪ y>62).
-
----
-
-## PatternInstance materialization
+Every match of a pattern is written back into the graph:
 
 ```
-(:PatternInstance {pattern: 'P1'|'P2'|'P3', match_id, team_id, params, t_start, t_end})
-  -[:MATCHES]-> (:Event ...)      // anchor events (pressure+regain / first+shot / wide events)
-  -[:MATCHES]-> (:Possession)     // P2, P3
-  -[:FOUND_IN]-> (:Match)
+(:PatternInstance {pattern, match_id, anchor, team_id, params, t_start, t_end, period})
+  -[:MATCHES]->      events / possession that make up the instance
+  -[:FOUND_IN]->     (:Match)
   -[:EXHIBITED_BY]-> (:Team)
 ```
 
-Re-running a pattern with the same params is idempotent (instances are MERGEd on
-`(pattern, match_id, anchor event ids)`).
+| Pattern | `anchor` | `MATCHES` edges to |
+|---|---|---|
+| P1 | event_id of the pressure | pressure, regain event (branch b: first event of the new possession) |
+| P2 | event_id of the shot | first event, shot, possession |
+| P3 | possession number | possession, wide events, final-third entry |
 
-## Team-style metrics (Phase 4)
+The nodes are MERGEd on `(pattern, match_id, anchor)`, so running the patterns
+again does not create duplicates. `params` stores the parameters as JSON.
 
-- **Pressing intensity**: P1 instances per opponent possession (and per 90).
-- **Directness**: P2 instances per own open-play possession won in own half.
-- **Wide orientation**: P3 share of own Regular-Play possessions reaching the final third.
-- Complementary descriptors for context: possession share, mean possession length.
+Result for the season: **9,121 P1, 979 P2, 6,998 P3** instances.
 
-Style profile = normalized vector of these per team → similarity/clustering in Phase 4.
+## Datalog version
 
-## Datalog formulation sketch (P1, `src/datalog/`)
+P1 in Soufflé syntax, the recursive part:
 
 ```
-reach(P, E, DT) :- next(P, E), dt(P, E, DT), DT <= 5.
-reach(P, E, DT) :- reach(P, M, _), next(M, E), dt(P, E, DT), DT <= 5.
-regain(P, R)    :- pressure(P, T), reach(P, R), wins_ball(R, T).
-p1(P, R, T)     :- pressure(P, T), high(P), regain(P, R).
+reach(P, E, 1) :-
+    pressure(P, _, _, TS, PD), next(P, E),
+    event(E, _, _, PD, TE, _, _, _, _, _), TE - TS <= DT.
+reach(P, E, D + 1) :-
+    reach(P, M, D), D < 10, next(M, E),
+    pressure(P, _, _, TS, PD),
+    event(E, _, _, PD, TE, _, _, _, _, _), TE - TS <= DT.
+
+p1(P) :- pressure(P, _, T, _, _), reach(P, R, _), wins_ball(R, T).   // branch a
+p1(P) :- pressure(P, M, T, TS, PD), part_of(P, M, PO),               // branch b
+         possession(M, PO + 1, T, _), part_of(F, M, PO + 1),
+         event(F, M, _, PD, TF, _, _, _, _, _), TF - TS <= DT.
 ```
 
-`reach` is the recursive transitive closure of `NEXT` bounded by the time window —
-the LO2 recursion story; `p1` derives new facts (object creation analogy when
-materialized back as PatternInstance nodes).
+Facts come from `python -m src.datalog.export --tsv`. `run_duckdb.py` compares
+the per-match counts of DuckDB (and of Soufflé, if its output files exist) with
+the Cypher instances.
+
+## Checks against StatsBomb's own labels
+
+`python -m src.patterns.validate`
+
+- P2 vs `play_pattern = 'From Counter'`: 30.5 % of P2 possessions carry the
+  label, compared to 1.8 % of all possessions. 67.8 % of the From-Counter
+  possessions with a shot are found by P2.
+- P1 vs the `counterpress` flag: 39.6 % of P1 pressures are flagged, compared to
+  36.9 % of all pressures in the opponent half. Weak, but the flag means
+  "pressing right after losing the ball" (successful or not), P1 means
+  "pressing that wins the ball", so we did not expect a strong overlap.
+
+## Team-style metrics
+
+Computed by `src/dashboard/metrics.py`, always relative to the opportunities:
+
+| Metric | Definition |
+|---|---|
+| pressing | P1 instances / opponent possessions |
+| directness | P2 instances / own open-play possessions starting in the own half |
+| wide | P3 instances / own Regular Play possessions that reach the final third |
+| possession_share | own possessions / all possessions in the team's matches |
+| avg_poss_len | average number of events per own possession |
+
+The dashboard z-scores these five values for the radar, the similarity and the
+Ward clustering (4 groups).

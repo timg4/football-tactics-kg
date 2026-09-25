@@ -1,7 +1,8 @@
-"""Capture PROFILE plans + runtimes of the pattern queries (LO6 material).
+"""Run the pattern queries with PROFILE on one match and save the plans.
 
-Writes generated/profiles/<pattern>.txt with the operator tree (db hits, rows)
-for one representative match, plus a season-wide runtime summary.
+Writes generated/profiles/<pattern>.txt with the operator tree (rows, db hits)
+and the wall time. generated/profiles-before-index/ holds the same output from
+before the match_id indexes were added.
 
 Usage:  python -m src.patterns.profile
 """

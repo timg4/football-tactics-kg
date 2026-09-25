@@ -1,12 +1,8 @@
-"""Streamlit dashboard: team-style comparison on the football KG (LO11).
+"""Streamlit dashboard for comparing the playing styles of the 20 teams.
 
-Insight-first design: plain-language labels, an auto-generated verdict per team,
-and difference-vs-league pitch maps (a team's absolute maps look like every other
-PL team's — the *style* is the deviation from the league average). Team crests and
-the Premier League logo are loaded from src/dashboard/assets (fetch_assets.py).
-
-Reads generated/style/metrics.csv (python -m src.dashboard.metrics) and the pattern
-instances from Neo4j (docker compose up -d).
+Reads generated/style/metrics.csv (python -m src.dashboard.metrics) and queries
+Neo4j for the pitch maps (docker compose up -d). Crests and the PL logo are taken
+from src/dashboard/assets (python -m src.dashboard.fetch_assets) if present.
 
 Run:  streamlit run src/dashboard/app.py
 """
@@ -39,7 +35,7 @@ PL_PURPLE = "#37003C"
 PL_PINK = "#E90052"
 PL_GREEN = "#00FF85"
 
-st.set_page_config(page_title="Premier League 2015/16 — Team Styles",
+st.set_page_config(page_title="Premier League 2015/16 Team Styles",
                    page_icon=str(ASSETS / "premier_league.png") if
                    (ASSETS / "premier_league.png").exists() else None,
                    layout="wide")
@@ -64,13 +60,13 @@ METRICS = {
     "pressing": (
         "Pressing",
         "How often the team presses in the opponent half and wins the ball back "
-        "within 5 s — per opponent possession.",
+        "within 5 s, per opponent possession.",
         "presses high and intensely",
         "presses little and sits back"),
     "directness": (
         "Directness",
-        "How often a deep ball recovery becomes a shot within 15 s — fast, "
-        "vertical transitions.",
+        "How often a deep ball recovery becomes a shot within 15 s (fast, "
+        "vertical transitions).",
         "plays fast and vertically",
         "plays patiently, with few transitions"),
     "wide": (
@@ -86,7 +82,7 @@ METRICS = {
         "cedes the ball to the opponent"),
     "avg_poss_len": (
         "Build-up patience",
-        "Average length of a possession in actions — long means patient, "
+        "Average length of a possession in actions. Long means patient, "
         "controlled build-up.",
         "keeps the ball for long spells",
         "plays in short, quick spells"),
@@ -105,34 +101,23 @@ PATTERN_METRIC = {"Pressing (P1)": "pressing",
 
 N_CLUSTERS = 4
 
-# The pressing map shows each team's press RATE deviation from the league.
-# Raw press counts mislead twice: press locations look near-identical for every
-# side (the geography of football dominates), and a pinned-back team racks up
-# deep pressure events simply because the opponent is there more often — a
-# territory effect, not a style choice. So each cell holds presses per opponent
-# on-ball action in that cell ("how often do they press when the ball is
-# here?"), minus the average team's rate, on one symmetric colour scale for all
-# 20 teams — purple = presses more than a typical side would in the same
-# situation, green = less.
-# NB: EXHIBITED_BY and MATCHES both start at pi, so they must be *separate*
-# MATCH clauses.
+# Pressing map: raw press counts look almost the same for every team (everyone
+# presses where the ball is, and a deep team presses a lot in its own half just
+# because the opponent is there). So each cell shows presses per opponent
+# on-ball action in that cell, minus the average team's rate.
 ALL_PRESSES = ("MATCH (p:Pressure)-[:BY_TEAM]->(t:Team) "
                "RETURN t.name AS team, p.x AS x, p.y AS y")
 
-# The rate denominator: opponent on-ball actions in each team's 38 matches,
-# flipped into the defending team's frame (x' = 120-x, y' = 80-y) and
-# pre-binned in Cypher to the PRESS_BINS grid (same maths as mplsoccer's
-# bin_statistic: cell = floor(coord / width), right edge clamped into the
-# last cell; the CASE clamps also catch the handful of events logged just
-# outside the pitch).
+# Denominator: opponent on-ball actions in the team's matches, mirrored into the
+# defending team's direction (x' = 120-x, y' = 80-y) and binned in Cypher on the
+# same grid as mplsoccer's bin_statistic (the CASE also clamps the few events
+# logged just outside the pitch).
 BALL_ACTIONS = ["Pass", "Ball Receipt*", "Carry", "Dribble", "Miscontrol",
                 "Dispossessed", "Shot"]
 PRESS_BINS = (36, 24)
 PRESS_SIGMA = 2.0
-# Smoothed opponent actions a cell needs before its rate counts: below this
-# the cell is forced neutral. At 8 the colour scale was set by a corner cell
-# with ~9 actions (pure noise); at 20 it comes from well-trafficked cells and
-# only ~7% of cells (pitch-border slivers) are masked.
+# cells with fewer (smoothed) opponent actions are set to 0: with a lower value
+# single corner cells with ~10 actions dominated the colour scale
 MIN_OPP = 20.0
 OPP_ACTIONS_BINNED = """
 MATCH (t:Team)-[:HOME_IN|AWAY_IN]->(m:Match)
@@ -173,9 +158,9 @@ P2_RUNS = """
     RETURN es[0].x AS x1, es[0].y AS y1, es[-1].x AS x2, es[-1].y AS y2,
            pi.t_end - pi.t_start AS dur, es[-1].outcome AS outcome
 """
-# Signature moment: one real goal that epitomizes the team's strongest pattern,
-# with the ball path reconstructed by walking the possession's event chain.
-# All three queries return the same columns so the rendering code is shared.
+# Signature goal: one goal from the team's strongest pattern, the ball path is
+# rebuilt from the events of the possession. All three queries return the same
+# columns so the drawing code can be shared.
 COUNTER_SIG = """
     MATCH (pi:PatternInstance {pattern:'P2'})-[:EXHIBITED_BY]->(t:Team {name:$team})
     MATCH (pi)-[:MATCHES]->(s:Shot) WHERE s.outcome = 'Goal'
@@ -189,9 +174,8 @@ COUNTER_SIG = """
            pl.name AS scorer, pi.t_end - pi.t_start AS dur, null AS actions
     ORDER BY dur LIMIT 1
 """
-# the most patient wide build-up that ended in a goal (most team actions);
-# the drawn path starts at the final-third entry — the full 40+ action
-# possession would be unreadable spaghetti, the actions metric tells that story
+# wide build-up goal with the most team actions; the drawn path starts at the
+# final-third entry because the whole possession would be unreadable
 WIDE_SIG = """
     MATCH (pi:PatternInstance {pattern:'P3'})-[:EXHIBITED_BY]->(t:Team {name:$team})
     MATCH (pi)-[:MATCHES]->(po:Possession)
@@ -240,14 +224,14 @@ POSSESSION_PATH = """
 SIGNATURES = {
     # style dim -> (query, section headline, duration-metric label)
     "pressing": (PRESS_SIG,
-                 "Signature press — won the ball high, scored within seconds",
+                 "Signature press: won the ball high, scored within seconds",
                  "Press to goal"),
     "directness": (COUNTER_SIG,
-                   "Signature counter-attack — the fastest counter goal of "
+                   "Signature counter-attack: the fastest counter goal of "
                    "the season",
                    "Recovery to goal"),
     "wide": (WIDE_SIG,
-             "Signature wide build-up — the most patient build-up goal",
+             "Signature wide build-up: the most patient build-up goal",
              None),
 }
 
@@ -256,7 +240,7 @@ SIGNATURES = {
 def load_metrics():
     path = REPO_ROOT / "generated" / "style" / "metrics.csv"
     if not path.exists():
-        st.error("metrics.csv missing — run `python -m src.dashboard.metrics` first.")
+        st.error("metrics.csv missing, run `python -m src.dashboard.metrics` first.")
         st.stop()
     df = pd.read_csv(path).sort_values("team").reset_index(drop=True)
     z = (df[DIMS] - df[DIMS].mean()) / df[DIMS].std()
@@ -269,8 +253,8 @@ def fetch(query, **params):
     try:
         with driver.session() as s:
             rows = [dict(r) for r in s.run(query, **params)]
-    except Exception as e:  # Neo4j down — maps degrade gracefully, metrics still work
-        st.warning(f"Neo4j unreachable ({e}). Pitch maps hidden — run "
+    except Exception as e:  # Neo4j not running: metrics still work, maps are hidden
+        st.warning(f"Neo4j unreachable ({e}). Pitch maps hidden, run "
                    "`docker compose up -d`.")
         return pd.DataFrame()
     finally:
@@ -398,11 +382,8 @@ def rank_of(df, dim, value):
 
 
 def verdict(team, row, zrow, df):
-    """Auto-generated plain-language style summary from the z-scores.
-
-    All trait phrases are main-clause ("<team> presses high"), so they read
-    correctly whether used as a headline or a bullet.
-    """
+    """Short text summary of a team: the metric with the largest |z| is the
+    headline, other metrics with |z| >= 0.8 become bullets (max. 3)."""
     order = sorted(DIMS, key=lambda d: -abs(zrow[d]))
     lead = order[0]
     _, _, pos, neg = METRICS[lead]
@@ -427,8 +408,8 @@ def verdict(team, row, zrow, df):
 
 
 def show(fig, **kwargs):
-    """st.pyplot + close: streamlit reruns the whole script per interaction, so
-    unclosed figures pile up in memory and slow everything down."""
+    """st.pyplot and close the figure (streamlit reruns the script on every
+    click, unclosed figures pile up)."""
     st.pyplot(fig, **kwargs)
     plt.close(fig)
 
@@ -453,10 +434,7 @@ def pressing_map(team):
         return fig, "No pressing actions found for this team."
     stat = dict(template)
     stat["statistic"] = devs[team]
-    # diverging data (the rate deviation) needs a diverging map, but the hues
-    # must carry the meaning: red reads as "more/hotter", blue as "less/colder".
-    # RdBu is ColorBrewer's colour-blind-safe diverging pair with a neutral
-    # near-white midpoint, so zero deviation disappears into the pitch.
+    # red = presses more than average, blue = less, white = average
     mesh = pitch.heatmap(stat, ax=ax, cmap="RdBu_r", vmin=-vmax, vmax=vmax,
                          zorder=1, alpha=0.92)
     cbar = fig.colorbar(mesh, ax=ax, orientation="horizontal", fraction=0.05,
@@ -472,11 +450,10 @@ def pressing_map(team):
     # average press height: how far up the pitch the team engages on average
     tx = float(allp.loc[allp.team == team, "x"].mean())
     lx = float(allp.x.mean())
-    # near-black, so the line stays visible over both poles of the red/blue map
+    # dark line so it is visible on both red and blue
     ax.axvline(tx, color=PL_PURPLE, lw=2, zorder=4)
     ax.axvline(lx, color="#555", lw=1.2, ls="--", zorder=4)
-    # both labels above the pitch, anchored away from each other so they stay
-    # readable however close the two lines are
+    # labels on opposite sides so they don't overlap when the lines are close
     ta, la = ("left", "right") if tx >= lx else ("right", "left")
     ax.text(tx + (1.2 if ta == "left" else -1.2), -2.5, "avg press height",
             color=PL_PURPLE, fontsize=7, ha=ta, fontweight="bold")
@@ -488,20 +465,21 @@ def pressing_map(team):
     ax.set_title(f"{len(dh):,} presses in the opponent's half · {succ:.0%} win "
                  f"the ball within 5 s (league: {lg_succ:.0%})", fontsize=9,
                  color="#333")
-    cap = ("Chance-adjusted deviation from the league: for every spot, the "
-           "team's pressing rate (pressure events per opponent on-ball action "
-           "there) is compared with the average side's \u2014 red = presses more "
-           "than a typical team would in the same situation, blue = less, white "
-           "= just like everyone else; one scale for all 20 teams. Solid dark "
-           "line: the team's average pressing height; dashed grey: the "
+    cap = ("For every spot the team's pressing rate (pressure events per "
+           "opponent on-ball action there) is compared with the average team: "
+           "red = presses more than a typical team would in the same situation, "
+           "blue = less, white = average. Same scale for all 20 teams. Solid "
+           "dark line: the team's average pressing height, dashed grey: the "
            "league's.")
     return fig, cap
 
 
 def counter_map(team):
-    """Counters on the pitch: recoveries (green), shots (pink), goals (stars),
-    one average arrow. Density of dots and stars IS the difference."""
-    d = fetch(P2_RUNS, team=team).dropna(subset=["x1", "x2"])
+    """Counters on the pitch: recoveries (green), shots (pink), goals (stars)
+    and one arrow from the average recovery to the average shot."""
+    d = fetch(P2_RUNS, team=team)
+    if len(d):
+        d = d.dropna(subset=["x1", "x2"])
     pitch, fig, ax = draw_pitch()
     if not len(d):
         return fig, "No counter-attacks found for this team."
@@ -533,7 +511,7 @@ def counter_map(team):
 def wide_map(team):
     """Which channel the team enters the final third through, vs the league:
     each zone-grid channel is shaded by the team's entry share minus the
-    league's (purple = more, green = less), dots mark the entry points."""
+    league's (red = more, blue = less), dots mark the entry points."""
     data = entry_shares()
     pitch, fig, ax = draw_pitch()
     if data is None:
@@ -542,7 +520,7 @@ def wide_map(team):
     if team not in shares.index:
         return fig, "No final-third entries found for this team."
     mine = shares.loc[team]
-    cmap, norm = plt.colormaps["PRGn_r"], plt.Normalize(-vmax, vmax)
+    cmap, norm = plt.colormaps["RdBu_r"], plt.Normalize(-vmax, vmax)
     for ch, (y0, y1) in CHANNEL_BANDS.items():
         diff = float(mine[ch] - league[ch])
         ax.add_patch(Rectangle((80, y0), 40, y1 - y0, zorder=1,
@@ -563,7 +541,7 @@ def wide_map(team):
     cap = ("Where the team's open-play moves first enter the final third, split "
            "by the graph's three pitch channels. Each channel is shaded by how "
            "the team's share of entries through it compares with the average "
-           "side's (purple = more, green = less; one scale for all 20 teams); "
+           "team's (red = more, blue = less, same scale for all 20 teams); "
            "dots mark the entry events.")
     return fig, cap
 
@@ -580,9 +558,9 @@ SIG_MAX_STATIONS = 8
 
 
 def signature_fig(team, b):
-    """Draw the finishing sequence of one signature goal: the last few stations
-    before the goal, numbered in playing order. Long patient build-ups are
-    truncated — 50 stations are spaghetti, the finish is the story."""
+    """Draw the last actions before a signature goal as one line that gets
+    thicker towards the goal. Long build-ups are cut to the last
+    SIG_MAX_STATIONS actions."""
     ev = fetch(POSSESSION_PATH, team=team, mid=int(b.mid), poss=int(b.poss),
                shot_idx=int(b.shot_idx), start_idx=int(b.start_idx))
     pitch, fig, ax = draw_pitch()
@@ -590,8 +568,6 @@ def signature_fig(team, b):
         return None, None
     total = len(ev)
     seg = ev.iloc[-SIG_MAX_STATIONS:].reset_index(drop=True)
-    # ONE continuous trail thickening from start to goal (per-segment comets
-    # restart thin->thick each hop and read like a mix of arrows and cones)
     pts = np.column_stack([seg.x, seg.y])
     lc = LineCollection(np.stack([pts[:-1], pts[1:]], axis=1),
                         linewidths=np.linspace(1.2, 6, len(pts) - 1),
@@ -669,7 +645,7 @@ def scatter_crests(df, xdim, ydim):
 df, z = load_metrics()
 _tbl = standings()
 if _tbl is not None:
-    df = df.merge(_tbl, on="team_id", how="left")  # preserves order → z stays aligned
+    df = df.merge(_tbl, on="team_id", how="left")  # keeps row order, z stays aligned
 HAS_TABLE = _tbl is not None
 teams = df["team"].tolist()
 
@@ -688,7 +664,7 @@ _b2.markdown(f"""
 <div style="background: linear-gradient(100deg, {PL_PURPLE} 0%, #59095f 55%, {PL_PINK} 140%);
             border-radius: 14px; padding: 20px 28px;">
   <div style="color: #ffffff; font-size: 1.8rem; font-weight: 800; line-height: 1.15;">
-    Premier League 2015/16 — Team Playing Styles</div>
+    Premier League 2015/16: Team Playing Styles</div>
   <div style="color: #ffffffbb; font-size: 0.95rem; margin-top: 6px;">
     Three tactical patterns, mined from a knowledge graph as rules and compared
     across all 20 teams &nbsp;·&nbsp; StatsBomb Open Data</div>
@@ -702,7 +678,7 @@ tab_league, tab_team, tab_cmp = st.tabs(
 with tab_league:
     st.subheader("The three playing patterns")
     st.write("Each team is described by how often it creates these three recurring "
-             "situations — always **relative to its opportunities**, so possession "
+             "situations, always **relative to its opportunities**, so possession "
              "differences do not distort the numbers.")
     cols = st.columns(3)
     for col, (name, desc) in zip(cols, PATTERN_INTRO.items()):
@@ -773,14 +749,13 @@ with tab_league:
         with st.expander("How to read this chart"):
             st.write("Bar length shows how much of this the team does, always "
                      "normalized per opportunity rather than raw counts. The bar "
-                     "colour is the team's final league position — green finished "
-                     "top, red finished bottom — so you can see at a glance "
-                     "whether the style paid off.")
+                     "colour is the team's final league position (green = top, "
+                     "red = bottom), so you can see whether the style paid off.")
 
     st.divider()
     st.subheader("Style map")
-    st.markdown("*Each crest is one team; pick the two axes. Dashed lines mark the "
-                "league average — teams in the same corner play similarly.*")
+    st.markdown("*Each crest is one team, pick the two axes. Dashed lines mark the "
+                "league average, teams in the same corner play similarly.*")
     c1, c2 = st.columns(2)
     xdim = c1.selectbox("X axis", DIMS, index=0, format_func=lambda d: LABEL[d])
     ydim = c2.selectbox("Y axis", DIMS, index=1, format_func=lambda d: LABEL[d])
@@ -937,7 +912,7 @@ with tab_cmp:
         if HAS_TABLE:
             data["Final position"] = [ordinal(int(df.iloc[ia]["position"])),
                                       ordinal(int(df.iloc[ib]["position"]))]
-            data["Points"] = [int(df.iloc[ia]["points"]), int(df.iloc[ib]["points"])]
+            data["Points"] = [str(int(df.iloc[ia]["points"])), str(int(df.iloc[ib]["points"]))]
         for d in DIMS:
             data[f"{LABEL[d]} (rank)"] = [ordinal(rank_of(df, d, df.iloc[ia][d])),
                                           ordinal(rank_of(df, d, df.iloc[ib][d]))]
