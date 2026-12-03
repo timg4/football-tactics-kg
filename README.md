@@ -24,6 +24,16 @@ with PyKEEN.
 Built by Tim Greß and Jan Tölken as a mini-project for *Knowledge Graphs*
 (TU Wien, 2026S).
 
+## Dashboard
+
+**Leicester's counter-attacks:** where the ball was won (green), where the shot came from (red), goals (stars).
+
+![Team profile: Leicester City style radar and counter-attack pitch map](assets/dashboard_team_profile.png)
+
+**Fastest counter goal of the season**, rebuilt from the event chain in the graph: Okazaki vs. Aston Villa, 7.0 s from recovery to goal.
+
+![Signature counter-attack: Okazaki vs. Aston Villa](assets/dashboard_signature_goal.png)
+
 ## Pipeline
 
 ```
