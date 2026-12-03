@@ -2,7 +2,7 @@
 
 **Tactical pattern discovery and team style comparison on a full Premier League season.**
 
-![Team styles 2015/16: pressing regains vs. fast transitions per match](assets/team_styles.png)
+![Streamlit dashboard comparing Leicester City and Manchester City](assets/dashboard_compare.png)
 
 One full season of StatsBomb event data (Premier League 2015/16, 380 matches,
 ~1.3M events) loaded into a temporal knowledge graph in Neo4j. Three tactical
@@ -23,6 +23,16 @@ with PyKEEN.
 
 Built by Tim Greß and Jan Tölken as a mini-project for *Knowledge Graphs*
 (TU Wien, 2026S).
+
+## Dashboard
+
+**Leicester's counter-attacks:** where the ball was won (green), where the shot came from (red), goals (stars).
+
+![Team profile: Leicester City style radar and counter-attack pitch map](assets/dashboard_team_profile.png)
+
+**Fastest counter goal of the season**, rebuilt from the event chain in the graph: Okazaki vs. Aston Villa, 7.0 s from recovery to goal.
+
+![Signature counter-attack: Okazaki vs. Aston Villa](assets/dashboard_signature_goal.png)
 
 ## Pipeline
 
