@@ -1,16 +1,28 @@
-# A Temporal Football Knowledge Graph
+# Football Tactics Knowledge Graph
 
-**Tactical pattern discovery and team style comparison**
+**Tactical pattern discovery and team style comparison on a full Premier League season.**
 
-Mini-project for *Knowledge Graphs* (VU 192.116, TU Wien, 2026S, 6 ECTS)
-Tim Greß (12412672), Jan Tölken (12432831)
+![Team styles 2015/16: pressing regains vs. fast transitions per match](assets/team_styles.png)
 
-We load one full season of StatsBomb event data (Premier League 2015/16, 380
-matches, ~1.3M events) into a temporal knowledge graph in Neo4j, define three
-tactical patterns as graph queries and as recursive Datalog rules, write the
-matches back into the graph, and use them to compare the playing styles of all
-20 teams in a Streamlit dashboard. On top of that we train KG embeddings
-(TransE, ComplEx) with PyKEEN.
+One full season of StatsBomb event data (Premier League 2015/16, 380 matches,
+~1.3M events) loaded into a temporal knowledge graph in Neo4j. Three tactical
+patterns are defined as graph queries and as recursive Datalog rules, written back
+into the graph, and used to compare the playing styles of all 20 teams in a
+Streamlit dashboard. On top of that, KG embeddings (TransE, ComplEx) are trained
+with PyKEEN.
+
+**Key findings**
+
+- **Leicester City, the surprise champions, were the most direct team in the league:**
+  2.2 fast transitions per match (own half → shot within 15 s), more than any other side.
+- **Tottenham, Liverpool and Man City pressed the most**, with 14–16 ball regains per
+  match within 5 s of pressure in the opponent half.
+- **The fast-transition pattern matches StatsBomb's own labels:** 30.5% of detected
+  transitions are tagged "From Counter" by StatsBomb, vs. 1.8% of all possessions.
+- **Cypher and recursive SQL agree exactly** on every match (9,121 and 979 pattern instances).
+
+Built by Tim Greß and Jan Tölken as a mini-project for *Knowledge Graphs*
+(TU Wien, 2026S).
 
 ## Pipeline
 
