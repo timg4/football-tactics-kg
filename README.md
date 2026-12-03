@@ -2,7 +2,7 @@
 
 **Tactical pattern discovery and team style comparison on a full Premier League season.**
 
-![Team styles 2015/16: pressing regains vs. fast transitions per match](assets/team_styles.png)
+![Streamlit dashboard comparing Leicester City and Tottenham Hotspur](assets/dashboard_compare.png)
 
 One full season of StatsBomb event data (Premier League 2015/16, 380 matches,
 ~1.3M events) loaded into a temporal knowledge graph in Neo4j. Three tactical
